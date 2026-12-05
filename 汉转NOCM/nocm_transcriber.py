@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
@@ -831,13 +832,18 @@ class NocmTranscriber:
         if not token:
             return token
         parsed = parsed_syllable or parse_syllable(token, self.scheme)
+        tone = self.maps.get('tone', {}).get(parsed.tone, parsed.tone)
+        combining_tone = bool(parsed.tone and all(
+            unicodedata.combining(char) for char in parsed.tone))
         text = ''.join([
             self.maps.get('onset', {}).get(parsed.onset, parsed.onset),
             self.maps.get('glide', {}).get(parsed.glide, parsed.glide),
             self._map_residual(parsed.residual),
             self.maps.get('nucleus', {}).get(parsed.nucleus, parsed.nucleus),
+            tone if combining_tone else '',
             self.maps.get('coda', {}).get(parsed.coda, parsed.coda),
-            self.maps.get('tone', {}).get(parsed.tone, parsed.tone),
+            '' if combining_tone else tone,
+            self.maps.get('tone', {}).get(parsed.tone_contour, parsed.tone_contour),
         ])
         if self.options.get('improve_pharyngeal', False):
             text = apply_replacements(text, replacement_pairs(

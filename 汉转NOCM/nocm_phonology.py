@@ -1,6 +1,7 @@
 """PBOC syllable parsing utilities."""
 
 from dataclasses import dataclass
+import unicodedata
 from typing import Dict, Iterable, List, Mapping, Tuple
 
 
@@ -26,6 +27,7 @@ class NocmSyllable:
     nucleus: str = ''
     coda: str = ''
     tone: str = ''
+    tone_contour: str = ''
 
 
 def apply_replacements(text: str, replacements: Iterable[Tuple[str, str]]) -> str:
@@ -110,6 +112,34 @@ def consume_prefix(text: str, source: Mapping[str, str], order: Iterable[str] = 
     return text, ''
 
 
+def consume_tone_mark(text: str, maps: Dict, order: Iterable[str] = None):
+    """Read a configured combining tone even when a coda follows the vowel.
+
+    Unconfigured marks and ambiguous multiple marks are left untouched. Only
+    accented nuclei are decomposed, never consonants such as ẘ or č.
+    """
+    marks = [key for key in _ordered_keys(maps.get('tone', {}), order)
+             if len(key) == 1 and unicodedata.combining(key)]
+    if not marks:
+        return text, ''
+    nuclei = maps.get('nucleus', {})
+    normalized = []
+    for char in text:
+        decomposed = unicodedata.normalize('NFD', char)
+        if (len(decomposed) == 2 and decomposed[0] in nuclei
+                and decomposed[1] in marks):
+            normalized.append(decomposed)
+        else:
+            normalized.append(char)
+    normalized = ''.join(normalized)
+    found = [(index, char) for index, char in enumerate(normalized)
+             if char in marks]
+    if len(found) != 1:
+        return text, ''
+    index, tone = found[0]
+    return normalized[:index] + normalized[index + 1:], tone
+
+
 def parse_syllable(token: str, scheme: Dict = None) -> NocmSyllable:
     """Parse one PBOC token into phonological components."""
     scheme = scheme or {}
@@ -120,8 +150,19 @@ def parse_syllable(token: str, scheme: Dict = None) -> NocmSyllable:
     text = apply_replacements(token, replacement_pairs(
         rules.get('pre_normalize', []), scheme))
 
-    text, tone = consume_suffix(
-        text, maps.get('tone', {}), parse_order.get('tone'))
+    text, tone = consume_tone_mark(text, maps, parse_order.get('tone'))
+    if not tone:
+        text, tone = consume_suffix(
+            text, maps.get('tone', {}), parse_order.get('tone'))
+    # IPA pitch letters follow the complete syllable, including a stop ending.
+    # Keep them separate so lɑk˦ still parses/maps the legacy k tone slot.
+    # Full combined keys (e.g. k˦) still win if placed first by the user.
+    tone_contour = ''
+    if tone and all(char in '˥˦˧˨˩' for char in tone):
+        tone_contour = tone
+        segmental_tones = {key: value for key, value in maps.get('tone', {}).items()
+                           if not all(char in '˥˦˧˨˩' for char in key)}
+        text, tone = consume_suffix(text, segmental_tones, parse_order.get('tone'))
     text, coda = consume_suffix(
         text, maps.get('coda', {}), parse_order.get('coda'))
     text, onset = consume_prefix(
@@ -131,6 +172,12 @@ def parse_syllable(token: str, scheme: Dict = None) -> NocmSyllable:
 
     text = apply_replacements(text, replacement_pairs(
         rules.get('residual_preprocess', []), scheme))
+    # IPA can place pharyngealization after the nucleus (kiˤŋ). Represent it
+    # in the existing modifier/glide slot without treating it as a vowel.
+    if (not glide and 'ˤ' in maps.get('glide', {})
+            and text.endswith('ˤ')
+            and text[:-1] in maps.get('nucleus', {})):
+        text, glide = text[:-1], 'ˤ'
     text, nucleus = consume_suffix(
         text, maps.get('nucleus', {}), parse_order.get('nucleus'))
 
@@ -142,4 +189,5 @@ def parse_syllable(token: str, scheme: Dict = None) -> NocmSyllable:
         nucleus=nucleus,
         coda=coda,
         tone=tone,
+        tone_contour=tone_contour,
     )

@@ -7,6 +7,7 @@ import re
 import copy
 import threading
 import unicodedata
+import uuid
 from datetime import datetime
 
 from pypinyin import Style, pinyin
@@ -127,6 +128,7 @@ def list_drafts():
             'name': data.get('name', fn[:-5]),
             'modified': data.get('modified', ''),
             'preview': data.get('preview', ''),
+            'source_author': data.get('source_author', ''),
             'unselected_polyphonic': count_unselected_polyphonic(data),
             'manually_completed': bool(data.get('manually_completed')),
         })
@@ -220,7 +222,7 @@ def _draft_search_entry(filename):
         elif isinstance(line, str):
             lines.append(line)
     name = str(data.get('name') or filename[:-5])
-    content = '\n'.join([name, *lines])
+    content = '\n'.join([name, str(data.get('source_author') or ''), *lines])
     entry = {
         'text': content.lower(),
         'source': content,
@@ -337,6 +339,7 @@ def save_draft(filename, name, buffer, cell_info, editor_state=None,
         'preview': preview,
         'manually_completed': bool(
             (existing or {}).get('manually_completed', False)),
+        'source_author': (existing or {}).get('source_author', ''),
         'buffer': buffer,
         'cell_info': serialized_info,
         'editor_state': _normalize_editor_state(
@@ -352,6 +355,18 @@ def save_draft(filename, name, buffer, cell_info, editor_state=None,
     }
     save_json(os.path.join(DRAFTS_DIR, filename), data)
     mark_draft_recent(filename)
+    return filename
+
+
+def import_shared_draft(data):
+    """Persist a validated exchange document under a fresh local identity."""
+    ensure_drafts_dir()
+    data = copy.deepcopy(data)
+    filename = f'imported_{uuid.uuid4().hex}.json'
+    now = datetime.now().isoformat()
+    data['created'] = now
+    data['modified'] = now
+    save_json(os.path.join(DRAFTS_DIR, filename), data)
     return filename
 
 

@@ -905,9 +905,7 @@ class WebApiEditorTests(unittest.TestCase):
                             'coda': ['m', 'n']},
             'options': {
                 'dialect_xitu': True,
-                'dialect_xitu_zhiyou': True,
-                'dialect_xitu_zhiyou_target': 'ɯ',
-                'dialect_xitu_qinzheng': True,
+                'dialect_xitu_qinzheng_only': True,
                 'dialect_xitu_zhijue': True,
                 'dialect_xitu_zhijue_target': 'ɯ',
             },
@@ -921,9 +919,9 @@ class WebApiEditorTests(unittest.TestCase):
                 patch.object(self.api, 'mapping', mapping):
             result = self.api.export_text('suno', scheme_id='test')
             details = self.api.get_cell_details(3, 0)
-        self.assertEqual(result, '[tag]\ntɯŋp\ntɯŋ\ntɯk')
-        self.assertEqual(details['dialect_phonetic'], 'tɯk')
-        self.assertEqual(details['dialect_reason'], ['之幽合韵', '職覺合韵'])
+        self.assertEqual(result, '[tag]\ntəŋp\ntəŋ\ntuk')
+        self.assertEqual(details['dialect_phonetic'], 'tuk')
+        self.assertEqual(details['dialect_reason'], [])
 
         tone_scheme = {
             'maps': {
@@ -933,14 +931,14 @@ class WebApiEditorTests(unittest.TestCase):
             'parse_order': {
                 'tone': ['k'], 'coda': ['m'], 'nucleus': ['ə'],
             },
-            'options': {'dialect_xitu': True, 'dialect_xitu_qinzheng': True},
+            'options': {'dialect_xitu': True, 'dialect_xitu_qinzheng_only': True},
         }
         changed, reason = self.api._apply_dialect_phonetic_details(
             'x', 'təmk', tone_scheme)
-        self.assertEqual(changed, 'tɯŋk')
-        self.assertEqual(reason, ['冬侵蒸合韵'])
+        self.assertEqual(changed, 'təŋk')
+        self.assertEqual(reason, ['侵蒸合韵·侵'])
 
-    def test_dong_qin_zheng_matches_e_or_u_with_m_or_ng_coda(self):
+    def test_separate_dong_qin_and_qin_zheng_only_replace_matching_m_coda(self):
         scheme = {
             'maps': {
                 'tone': {'k': 'k', 'p': 'p'},
@@ -953,18 +951,18 @@ class WebApiEditorTests(unittest.TestCase):
             },
             'options': {
                 'dialect_xitu': True,
-                'dialect_xitu_qinzheng': True,
+                'dialect_xitu_qinzheng_only': True,
+                'dialect_xitu_dongqin': True,
             },
         }
         for source, expected in (
-                ('təmp', 'tɯŋp'), ('təŋk', 'tɯŋk'),
-                ('tump', 'tɯŋp'), ('tuŋ', 'tɯŋ')):
+                ('təmp', 'təŋp'), ('tump', 'tuŋp')):
             output, reasons = self.api._apply_dialect_phonetic_details(
                 'x', source, scheme)
             self.assertEqual(output, expected)
-            self.assertEqual(reasons, ['冬侵蒸合韵'])
+            self.assertEqual(reasons, ['侵蒸合韵·侵'] if source.startswith('tə') else ['冬侵合韵·侵'])
 
-        for source in ('tamp', 'təp', 'təmw'):
+        for source in ('tamp', 'təp', 'təmw', 'təŋk', 'tuŋ'):
             output, reasons = self.api._apply_dialect_phonetic_details(
                 'x', source, scheme)
             self.assertEqual(output, source)
@@ -973,12 +971,11 @@ class WebApiEditorTests(unittest.TestCase):
         custom = dict(scheme)
         custom['options'] = {
             **scheme['options'],
-            'dialect_xitu_qinzheng_target': 'o',
-            'dialect_xitu_qinzheng_coda': 'n',
+            'dialect_xitu_qinzheng_only_coda': 'n',
         }
         output, _ = self.api._apply_dialect_phonetic_details(
             'x', 'təm', custom)
-        self.assertEqual(output, 'ton')
+        self.assertEqual(output, 'tən')
 
     def test_debug_reverse_dong_qin_and_qin_zheng_rules_replace_ng_with_m(self):
         self.api._debug_mode = True
@@ -1030,6 +1027,7 @@ class WebApiEditorTests(unittest.TestCase):
         self.assertEqual(reasons, [])
 
     def test_repeated_dialect_rules_have_independent_group_switches_and_targets(self):
+        self.api._debug_mode = True
         scheme = {
             'maps': {
                 'tone': {'p': 'p'}, 'coda': {'m': 'm'},
@@ -1046,35 +1044,31 @@ class WebApiEditorTests(unittest.TestCase):
                 'x', source, {**scheme, 'options': options})[0]
 
         self.assertEqual(apply(
-            'tu', dialect_xitu=True, dialect_xitu_zhiyou=True,
-            dialect_xitu_zhiyou_target='a', dialect_han=False,
-            dialect_han_zhiyou=True, dialect_han_zhiyou_target='o'), 'ta')
+            'tu', dialect_xitu=True, dialect_xitu_zhiyou_u=True,
+            dialect_xitu_zhiyou_u_target='a', dialect_han_xitu=False,
+            dialect_han_zhiyou_u=True, dialect_han_zhiyou_u_target='o'), 'ta')
         self.assertEqual(apply(
-            'tu', dialect_xitu=False, dialect_xitu_zhiyou=True,
-            dialect_xitu_zhiyou_target='a', dialect_han=True,
-            dialect_han_zhiyou=True, dialect_han_zhiyou_target='o'), 'to')
+            'tu', dialect_xitu=False, dialect_xitu_zhiyou_u=True,
+            dialect_xitu_zhiyou_u_target='a', dialect_han_xitu=True,
+            dialect_han_zhiyou_u=True, dialect_han_zhiyou_u_target='o'), 'to')
         self.assertEqual(apply(
-            'tu', dialect_xitu=True, dialect_xitu_zhiyou=False,
-            dialect_han=True, dialect_han_zhiyou=True,
-            dialect_han_zhiyou_target='o'), 'to')
+            'tu', dialect_xitu=True, dialect_xitu_zhiyou_u=False,
+            dialect_han_xitu=True, dialect_han_zhiyou_u=True,
+            dialect_han_zhiyou_u_target='o'), 'to')
 
         self.assertEqual(apply(
-            'təm', dialect_xitu=True, dialect_xitu_qinzheng=True,
-            dialect_xitu_qinzheng_target='a',
-            dialect_xitu_qinzheng_coda='n',
-            dialect_han_xitu=False, dialect_han_xitu_qinzheng=True), 'tan')
+            'təm', dialect_xitu=True, dialect_xitu_qinzheng_only=True,
+            dialect_xitu_qinzheng_only_coda='n',
+            dialect_han_xitu=False, dialect_han_xitu_qinzheng_only=True), 'tən')
         self.assertEqual(apply(
-            'təm', dialect_xitu=False, dialect_xitu_qinzheng=True,
-            dialect_han_xitu=True, dialect_han_xitu_qinzheng=True,
-            dialect_han_xitu_qinzheng_target='o',
-            dialect_han_xitu_qinzheng_coda='ŋ'), 'toŋ')
+            'təm', dialect_xitu=False, dialect_xitu_qinzheng_only=True,
+            dialect_han_xitu=True, dialect_han_xitu_qinzheng_only=True,
+            dialect_han_xitu_qinzheng_only_coda='ŋ'), 'təŋ')
         self.assertEqual(apply(
-            'təm', dialect_xitu=True, dialect_xitu_qinzheng=True,
-            dialect_xitu_qinzheng_target='a',
-            dialect_xitu_qinzheng_coda='n',
-            dialect_han_xitu=True, dialect_han_xitu_qinzheng=True,
-            dialect_han_xitu_qinzheng_target='o',
-            dialect_han_xitu_qinzheng_coda='ŋ'), 'toŋ')
+            'təm', dialect_xitu=True, dialect_xitu_qinzheng_only=True,
+            dialect_xitu_qinzheng_only_coda='n',
+            dialect_han_xitu=True, dialect_han_xitu_qinzheng_only=True,
+            dialect_han_xitu_qinzheng_only_coda='ŋ'), 'təŋ')
 
         self.assertEqual(apply(
             'tək', dialect_xitu=True, dialect_xitu_zhijue=True,
@@ -1300,6 +1294,7 @@ class WebApiEditorTests(unittest.TestCase):
 
     def test_zhiyou_matches_only_unvoiced_or_glottal_tone(self):
         """之幽合韵 must not consume ordinary tone endings."""
+        self.api._debug_mode = True
         scheme = {
             'maps': {
                 'tone': {'ʔ': 'ʔ', 'k': 'k'},
@@ -1365,6 +1360,7 @@ class WebApiEditorTests(unittest.TestCase):
                 'x', 'tuk', han_scheme)[0], 'tuk')
 
     def test_zhijue_and_jizhi_use_central_vowel_and_distinct_tones(self):
+        self.api._debug_mode = True
         scheme = {
             'maps': {
                 'tone': {'k': 'k', 'p': 'p', 't': 't'},
@@ -1414,8 +1410,9 @@ class WebApiEditorTests(unittest.TestCase):
         self.assertEqual(reasons, ['職覺合韵·職'])
         output, reasons = self.api._apply_dialect_phonetic_details(
             'x', 'tuk', han_scheme)
-        self.assertEqual(output, 'tɯk')
-        self.assertEqual(reasons, ['職覺合韵·覺'])
+        # This retired Han debug item is not in the available debug-rule set.
+        self.assertEqual(output, 'tuk')
+        self.assertEqual(reasons, [])
         output, reasons = self.api._apply_dialect_phonetic_details(
             'x', 'tut', han_scheme)
         self.assertEqual(output, 'tut')
@@ -1450,6 +1447,7 @@ class WebApiEditorTests(unittest.TestCase):
         self.assertEqual(disabled_reason, [])
 
     def test_you_xiao_dialect_classes_preserve_or_replace_coda(self):
+        self.api._debug_mode = True
         scheme = {
             'maps': {
                 'tone': {'ʔ': 'ʔ'},
@@ -1464,8 +1462,12 @@ class WebApiEditorTests(unittest.TestCase):
                 'dialect_xitu': True,
                 'dialect_xitu_you_xiao_first': True,
                 'dialect_xitu_you_xiao_first_target': 'ɯ',
+                'dialect_xitu_you_xiao_first_e': True,
+                'dialect_xitu_you_xiao_first_e_target': 'ɯ',
                 'dialect_xitu_you_xiao_second': True,
                 'dialect_xitu_you_xiao_second_target': 'ɯ',
+                'dialect_xitu_you_xiao_second_a': True,
+                'dialect_xitu_you_xiao_second_a_target': 'ɯ',
                 'dialect_xitu_you_xiao_second_coda': 'w',
             },
         }
@@ -1482,10 +1484,10 @@ class WebApiEditorTests(unittest.TestCase):
         self.assertEqual(first_e, 'tɯw')
         self.assertEqual(second_u, 'tɯwʔ')
         self.assertEqual(second_a, 'tɯw')
-        self.assertEqual(reasons_i, ['第一类幽宵合韵'])
-        self.assertEqual(reasons_e, ['第一类幽宵合韵'])
-        self.assertEqual(reasons_u, ['第二类幽宵合韵'])
-        self.assertEqual(reasons_a, ['第二类幽宵合韵'])
+        self.assertEqual(reasons_i, ['第一类幽宵合韵·幽'])
+        self.assertEqual(reasons_e, ['第一类幽宵合韵·宵'])
+        self.assertEqual(reasons_u, ['第二类幽宵合韵·幽'])
+        self.assertEqual(reasons_a, ['第二类幽宵合韵·宵'])
 
     def test_xiaoyu_houyao_dialect_class_replaces_vowel_and_coda(self):
         scheme = {
@@ -1500,6 +1502,7 @@ class WebApiEditorTests(unittest.TestCase):
             'options': {
                 'dialect_xitu': True,
                 'dialect_xitu_xiaoyu_houyao': True,
+                'dialect_han_xitu': True,
                 'dialect_xitu_xiaoyu_houyao_target': 'o',
                 'dialect_xitu_xiaoyu_houyao_coda': 'w',
             },
@@ -1558,8 +1561,8 @@ class WebApiEditorTests(unittest.TestCase):
             'parse_order': {'nucleus': ['ə']},
             'options': {
                 'dialect_xitu': True,
-                'dialect_xitu_zhiyou': True,
-                'dialect_xitu_zhiyou_target': 'ɯ',
+                'dialect_xitu_zhiyou_e': True,
+                'dialect_xitu_zhiyou_e_target': 'ɯ',
                 'dialect_xitu_donghan_zhibu_qianhua': True,
                 'dialect_xitu_donghan_zhibu_qianhua_target': 'ɨ',
             },
@@ -1569,7 +1572,7 @@ class WebApiEditorTests(unittest.TestCase):
             'x', 'tə', scheme)
 
         self.assertEqual(output, 'tɨ')
-        self.assertEqual(reasons, ['之幽合韵', '之部前化'])
+        self.assertEqual(reasons, ['之幽合韵·之', '之部前化'])
 
     def test_clean_line_breaks_keeps_only_one_blank_line(self):
         source = '\r\n  text  \n \n\n phon \n\n'

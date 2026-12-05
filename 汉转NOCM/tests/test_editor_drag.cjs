@@ -18,6 +18,12 @@ source = source.replace(/\}\)\(\);\s*$/, `
     idle: () => actionQueue,
     calls: [],
     delay: 0,
+    longReadings() {
+      editor.lines[1][0].phonetic = 'dɻʰwɥjɑwŋ˦˨';
+      editor.lines[1][1].phonetic = 'tuŋ';
+      editor.lines[1][2].manual_phonetic = 'tʂʰɻɥɑwŋ˨˦';
+      renderEditor();
+    },
     instrument() {
       const original = api;
       const test = this;
@@ -90,6 +96,12 @@ const server = http.createServer((request, response) => {
     await drag(await point(1, 0), await point(1, 2, true), [[1, 0], [1, 3]], 'forward three characters');
     await drag(await point(1, 2, true), await point(1, 0), [[1, 3], [1, 0]], 'reverse three characters');
     await drag(await point(1, 1), await point(2, 1, true), [[1, 1], [2, 2]], 'cross-line selection');
+
+    await page.evaluate(() => window.__dragTest.longReadings());
+    const mixedWidths = await page.locator('.cell[data-line="1"]').evaluateAll(nodes => nodes.slice(0,3).map(n=>n.getBoundingClientRect().width));
+    assert(mixedWidths[0] > mixedWidths[1], 'long IPA expands only its own cell');
+    await drag(await point(1, 0), await point(1, 2, true), [[1, 0], [1, 3]], 'variable-width forward selection');
+    await drag(await point(1, 2, true), await point(1, 0), [[1, 3], [1, 0]], 'variable-width reverse selection');
 
     // Multiple moves and release before a frame, with a distinct release endpoint.
     const start = await point(1, 0);

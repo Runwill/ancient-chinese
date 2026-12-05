@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
 import json
 import os
 import re
@@ -14,7 +15,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 from app_version import CHANGELOG, __version__, get_app_dir
-from atomic_io import save_json_atomic, write_bytes_atomic
+from atomic_io import save_json_atomic, write_bytes_atomic, write_text_atomic
 from backup_manager import (create_backup, default_backup_dir, inspect_backup,
                             restore_backup)
 from constants import find_bracket_ranges, get_theme, in_bracket, set_theme
@@ -23,7 +24,8 @@ from data_loader import (download_and_update, get_current_data_revision,
                          get_data_dir, get_reading_change_events,
                          load_map_from_json_gz,
                          parse_phonological_position)
-from draft_io import (delete_draft, draft_has_pending_updates,
+from draft_io import (delete_draft, draft_has_pending_updates, import_shared_draft,
+                      load_draft_data,
                       get_draft_dialect_options as load_draft_dialect_options, get_draft_name,
                       get_draft_dialect_settings,
                       list_draft_history, list_drafts, list_recent_drafts,
@@ -36,6 +38,8 @@ from folder_manager import (create_group, delete_group, get_groups,
                             move_group_into, move_to_group, rename_group,
                             reorder_file_in_group, reorder_group, toggle_group)
 from library_import import import_legacy_library
+from phonetic_import import match_draft_phonetics, validate_phonetic
+from draft_exchange import make_exchange, parse_exchange
 from nocm_phonology import DEFAULT_TONE_ORDER, consume_suffix, parse_syllable
 from nocm_transcriber import (DEFAULT_SCHEME_ID, NocmTranscriber, diff_schemes,
                               get_scheme_dir, list_schemes,
@@ -69,6 +73,9 @@ _EXPORT_OPTION_KEYS = {
     'remove_pure_entry_before_glottal',
 }
 _EXPORT_CONTENT_KEYS = ('raw', 'phon', 'suno')
+_IMAGE_HIGHLIGHT_KEYS = (
+    'polyphonic', 'local_reading', 'global_reading', 'manual_highlight',
+    'reading_update', 'missing_phonetic', 'manual_phonetic', 'sound_change')
 _DRAFT_DIALECT_MASTER_KEYS = (
     'dialect_xitu', 'dialect_han_xitu', 'dialect_han_dongtu',
     'dialect_donghan_late_xitu')
@@ -943,6 +950,94 @@ class WebApi:
                 info.pop('manual_phonetic', None)
             return self._changed()
 
+    def apply_manual_phonetic_to_same_char(self, line, column,
+                                          expected_char=None,
+                                          expected_manual=None,
+                                          expected_draft=None):
+        """Copy this occurrence's manual IPA to this draft's non-bracket peers."""
+        with self._lock:
+            buf = self._require_buffer()
+            if (expected_draft is not None
+                    and expected_draft != (self.current_draft or '')):
+                raise ValueError('当前文稿已变化，请重新选择要修改的字')
+            line, column = int(line), int(column)
+            if not (0 <= line < len(buf.buffer)
+                    and 0 <= column < len(buf.buffer[line])):
+                raise ValueError('此处已不存在，请重新选择要修改的字')
+            char = buf.buffer[line][column]
+            info = buf.cell_info[line][column]
+            manual = info.get('manual_phonetic', '')
+            if ((expected_char is not None and char != expected_char)
+                    or (expected_manual is not None and manual != expected_manual)):
+                raise ValueError('此处内容已变化，请重新选择要修改的字')
+            if in_bracket(column, find_bracket_ranges(buf.buffer[line])):
+                raise ValueError('方括号内容不生成音标，不能手动修改')
+            if not manual:
+                raise ValueError('请先为此处设置手动音标')
+            manual = validate_phonetic(manual)
+            changes = []
+            total = 0
+            for chars, infos in zip(buf.buffer, buf.cell_info):
+                brackets = find_bracket_ranges(chars)
+                for ci, (ch, target) in enumerate(zip(chars, infos)):
+                    if ch != char or in_bracket(ci, brackets):
+                        continue
+                    total += 1
+                    if target.get('manual_phonetic', '') != manual:
+                        changes.append(target)
+            if not changes:
+                return {'count': 0, 'total': total, 'editor': self._editor_snapshot(buf)}
+            buf.save_undo()
+            for target in changes:
+                target['manual_phonetic'] = manual
+            return {'count': len(changes), 'total': total, 'editor': self._changed()}
+
+    def preview_manual_phonetics(self, text):
+        """Validate and preview a whole-draft, occurrence-specific IPA import."""
+        with self._lock:
+            buf = self._require_buffer()
+            entries = match_draft_phonetics(text, buf.buffer)
+            snapshot = self._editor_snapshot(buf)
+            for index, item in enumerate(entries):
+                cell = snapshot['lines'][item['line']][item['column']]
+                item.update(index=index, before=cell['effective_phonetic'],
+                            had_manual=bool(cell['manual_phonetic']))
+            # Recompute on apply: edits, another draft, source-reading changes,
+            # and manual edits all invalidate a previously displayed preview.
+            signature = json.dumps([self.current_draft or '', text, buf.buffer,
+                                    buf.cell_info, entries], ensure_ascii=False,
+                                   sort_keys=True, separators=(',', ':'))
+            token = hashlib.sha256(signature.encode('utf-8')).hexdigest()
+            return {'token': token, 'items': entries,
+                    'count': len(entries),
+                    'multiple': sum(len(item['candidates']) > 1 for item in entries)}
+
+    def apply_manual_phonetics(self, text, token, choices):
+        """Apply reviewed choices atomically as one undoable manual-IPA edit."""
+        with self._lock:
+            buf = self._require_buffer()
+            preview = self.preview_manual_phonetics(text)
+            if not isinstance(token, str) or preview['token'] != token:
+                raise ValueError('文稿或读音已变化，请重新预览后应用')
+            if not isinstance(choices, list) or len(choices) != preview['count']:
+                raise ValueError('替换选择不完整，请重新预览')
+            changes = []
+            for item, choice in zip(preview['items'], choices):
+                if choice is None:
+                    continue
+                value = validate_phonetic(choice)
+                if value not in item['candidates']:
+                    raise ValueError(f'“{item["char"]}”的音标不在预览候选中')
+                info = buf.cell_info[item['line']][item['column']]
+                if value != info.get('manual_phonetic', ''):
+                    changes.append((info, value))
+            if not changes:
+                return {'count': 0, 'editor': self._editor_snapshot(buf)}
+            buf.save_undo()
+            for info, value in changes:
+                info['manual_phonetic'] = value
+            return {'count': len(changes), 'editor': self._changed()}
+
     def reading_conflicts(self, line, column, phonetic):
         with self._lock:
             buf = self._require_buffer()
@@ -1220,6 +1315,49 @@ class WebApi:
         with self._lock:
             filename = filename or self.current_draft
             return list_draft_history(filename) if filename else []
+
+    def export_draft_file(self, filename, author='', path=None):
+        """Export a portable snapshot, not local histories or scheme files."""
+        with self._lock:
+            data = load_draft_data(filename, persist_migration=False)
+            if filename == self.current_draft:
+                buf = self._require_buffer()
+                data = copy.deepcopy(data)
+                data['buffer'] = buf.buffer
+                data['cell_info'] = buf.cell_info
+                data['dialect_options'] = self.dialect_options
+                data['dialect_options_mode'] = self.dialect_options_mode
+            content = make_exchange(data, author)
+            safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', '_', data['name']).rstrip('. ') or '文稿'
+            safe_name = safe_name[:100] + '.pboc.json'
+        if not path and _APP_WINDOW:
+            import webview
+            downloads = os.path.join(os.path.expanduser('~'), 'Downloads')
+            chosen = _APP_WINDOW.create_file_dialog(
+                webview.SAVE_DIALOG,
+                directory=downloads if os.path.isdir(downloads) else None,
+                save_filename=safe_name,
+                file_types=('PBOC 文稿 (*.pboc.json)', 'JSON (*.json)'))
+            if not chosen:
+                return {'ok': False, 'cancelled': True}
+            path = chosen[0]
+        if not path:
+            return {'ok': True, 'download': True, 'filename': safe_name, 'content': content}
+        if not str(path).lower().endswith('.json'):
+            path = f'{path}.pboc.json'
+        write_text_atomic(path, lambda file: file.write(content))
+        return {'ok': True, 'path': os.path.abspath(path)}
+
+    def import_draft_file(self, content):
+        """Import data as a new document; never trust external local identities."""
+        data = parse_exchange(content)
+        with self._lock:
+            # Flush any pending local edit before switching to the imported copy.
+            if self.buf and self.buf.dirty:
+                self._changed()
+            filename = import_shared_draft(data)
+            self._load_draft_into_buffer(filename)
+            return self.get_state()
 
     def restore_draft_version(self, filename, snapshot_id):
         with self._lock:
@@ -1730,7 +1868,7 @@ class WebApi:
         if key not in ('inspector_width', 'editor_zoom',
                        'auto_check_updates', 'export_options',
                        'export_contents', 'selection_copy_mode',
-                       'phonology_details_open', 'scheme_editor_views',
+                       'phonology_details_open', 'scheme_editor_views', 'image_highlights',
                        'debug_mode'):
             raise ValueError('不支持的界面偏好')
         if key == 'inspector_width':
@@ -1743,6 +1881,10 @@ class WebApi:
                 name: bool(source.get(name, False))
                 for name in _EXPORT_OPTION_KEYS
             }
+        elif key == 'image_highlights':
+            source = value if isinstance(value, dict) else {}
+            normalized = {name: source.get(name) is not False
+                          for name in _IMAGE_HIGHLIGHT_KEYS}
         elif key == 'export_contents':
             source = value if isinstance(value, list) else []
             normalized = [

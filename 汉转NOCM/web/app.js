@@ -185,6 +185,13 @@
   const exportContents = new Set(['phon']);
   let exportOptionsInitialized = false;
   let imageExport = { title: '正文', lines: [], hidden: new Set(), ready: false };
+  const IMAGE_HIGHLIGHT_OPTIONS = [
+    ['polyphonic', '多音字'], ['local_reading', '本地选音'],
+    ['global_reading', '全局选音'], ['manual_highlight', '手动高亮'],
+    ['reading_update', '读音更新'], ['missing_phonetic', '未收录'],
+    ['manual_phonetic', '手动音标'], ['sound_change', '音变'],
+  ];
+  let imageHighlights = Object.fromEntries(IMAGE_HIGHLIGHT_OPTIONS.map(([key]) => [key, true]));
   let schemeDraft = null;
   let schemePickerId = null;
   let schemePickerFilter = 'active';
@@ -359,6 +366,8 @@
     }
     closeCustomSelect();
     activeCustomSelect = select;
+    customSelectMenu.classList.toggle('phonetic-select-menu',
+      select.matches('.batch-reading, .batch-phonetic-choice'));
     customSelectMenu.replaceChildren(customSelectOptions(select));
     const layer = select.closest('dialog[open]') || document.body;
     layer.append(customSelectMenu);
@@ -747,6 +756,9 @@
     selectionCopyMode = ['raw', 'phon'].includes(preferences?.selection_copy_mode)
       ? preferences.selection_copy_mode : 'raw';
     phonologyDetailsOpen = Boolean(preferences?.phonology_details_open);
+    imageHighlights = Object.fromEntries(IMAGE_HIGHLIGHT_OPTIONS.map(([key]) =>
+      [key, preferences?.image_highlights?.[key] !== false]));
+    renderImageHighlightControls();
     schemeEditorViews = preferences?.scheme_editor_views && typeof preferences.scheme_editor_views === 'object'
       && !Array.isArray(preferences.scheme_editor_views) ? clone(preferences.scheme_editor_views) : {};
     applyExportOptionPreferences(preferences?.export_options);
@@ -1170,7 +1182,7 @@
         const dialectReasonHtml = dialectChanged && dialectReason
           ? `<span class="dialect-reason">${esc(dialectReason)}</span>` : '';
         const readingStatus = details.manual_phonetic
-          ? `<s>${esc(details.phonetic)}</s> <b class="manual-reading">${esc(details.manual_phonetic)}</b><span class="manual-reading-label">手动修改</span>`
+          ? `<s>${esc(details.phonetic)}</s> <b class="manual-reading">${esc(details.manual_phonetic)}</b>`
           : dialectChanged
           ? `<s>${esc(details.phonetic)}</s> <b class="dialect-reading">${esc(details.dialect_phonetic)}</b>${dialectReasonHtml}`
           : `${esc(details.phonetic)}`;
@@ -1178,7 +1190,8 @@
         const readingControl = currentOption?.position_details
           ? `<button class="inspector-reading-trigger ${details.stale ? 'reading-stale' : ''}" id="phonology-detail-trigger" type="button" aria-expanded="${phonologyDetailsOpen}" aria-controls="phonology-detail" title="查看音韵地位详情">${readingStatusWithState}<svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3"></path></svg></button>`
           : `<p class="${details.stale ? 'reading-stale' : ''}">${unrecorded && !details.manual_phonetic ? '未收录' : readingStatusWithState}</p>`;
-        const manualActions = details.in_bracket ? '' : `<div class="manual-reading-actions"><button type="button" class="icon-button small" id="edit-manual-phonetic" aria-label="修改音标" title="修改音标（仅此处，优先于音变）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5-12 12H4v-5Z"></path><path d="m14 5 5 5"></path></svg></button>${details.manual_phonetic ? '<button type="button" class="icon-button small" id="reset-manual-phonetic" aria-label="恢复自动" title="恢复自动（清除手动音标）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6"></path><path d="M3.5 10a8 8 0 1 1 1.7 8.1"></path></svg></button>' : ''}</div>`;
+        const applyManualToSame = details.manual_phonetic ? '<button type="button" class="icon-button small" id="apply-manual-phonetic-to-same" aria-label="应用到本文同字" title="应用到本文同字（覆盖已有手动音标，可撤回）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><path d="M14 6h4v4m-1-3-6 6M6 14v4h4"></path></svg></button>' : '';
+        const manualActions = details.in_bracket ? '' : `<div class="manual-reading-actions"><button type="button" class="icon-button small" id="edit-manual-phonetic" aria-label="修改音标" title="修改音标（仅此处，优先于音变）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5-12 12H4v-5Z"></path><path d="m14 5 5 5"></path></svg></button>${applyManualToSame}${details.manual_phonetic ? '<button type="button" class="icon-button small" id="reset-manual-phonetic" aria-label="恢复自动" title="恢复自动（清除手动音标）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6"></path><path d="M3.5 10a8 8 0 1 1 1.7 8.1"></path></svg></button>' : ''}</div>`;
         root.innerHTML = `
           <div class="inspector-title">
             <div class="inspector-title-main"><h2>${details.stale ? '读音更新待确认' : details.is_poly ? '选择读音' : '字词信息'}</h2><div class="inspector-reading-row">${readingControl}${manualActions}</div></div>
@@ -1189,6 +1202,13 @@
           <div class="reading-list">${unrecorded ? '<div class="reading-empty">该字符不在数据库中</div>' : options.map(option => readingOptionHtml(option, details)).join('')}</div>`;
         const editManual = $('#edit-manual-phonetic', root);
         if (editManual) editManual.onclick = () => editManualPhonetic(details);
+        const applyManualSame = $('#apply-manual-phonetic-to-same', root);
+        if (applyManualSame) applyManualSame.onclick = () => queue(async () => {
+          const result = await invoke('apply_manual_phonetic_to_same_char',
+            line, column, details.char, details.manual_phonetic, details.draft_id);
+          applyResult(result.editor);
+          toast(result.count ? `已修改本文 ${result.count} 处“${details.char}”的音标，可一次撤回` : '本文同字的手动音标已一致');
+        });
         const resetManual = $('#reset-manual-phonetic', root);
         if (resetManual) resetManual.onclick = () => queue(async () => applyResult(
           await invoke('set_manual_phonetic', line, column, '', details.char, details.phonetic, details.draft_id)));
@@ -1431,7 +1451,7 @@
     const query = draftLibraryQuery.trim().toLocaleLowerCase();
     if (query) {
       const exactMatches = state.drafts.filter(draft => [
-        draft.name, draft.preview, draft.filename,
+        draft.name, draft.preview, draft.filename, draft.source_author,
       ].some(value => String(value || '').toLocaleLowerCase().includes(query)));
       const matchedNames = draftLibrarySearchAppliedQuery === query
         && draftLibrarySearchMatches
@@ -1480,8 +1500,10 @@
       ? '<span class="draft-stale" role="img" aria-label="包含词库读音已更新的字" title="包含词库读音已更新的字"></span>' : '';
     const dialect = draft.dialect_name
       ? `<span class="draft-dialect" title="文稿音变">${esc(draft.dialect_name)}</span>` : '';
+    const origin = draft.source_author
+      ? `<span class="draft-origin" title="来自 ${esc(draft.source_author)}">来自 ${esc(draft.source_author)}</span>` : '';
     return `<div class="draft-row ${active} ${statusClass} ${recent ? 'recent-row' : ''}" draggable="${recent || searchResult ? 'false' : 'true'}" data-kind="draft" data-id="${esc(draft.filename)}" data-group-id="${esc(groupId)}">
-      <div class="draft-main"><div class="draft-name-row"><div class="draft-name">${esc(draft.name)}</div>${dialect}${stale}</div><div class="draft-preview">${esc(draft.preview || '空文稿')}</div></div>
+      <div class="draft-main"><div class="draft-name-row"><div class="draft-name">${esc(draft.name)}</div>${dialect}${stale}</div><div class="draft-preview">${origin}${esc(draft.preview || '空文稿')}</div></div>
       <button class="tree-menu" data-menu="draft" title="文稿操作" aria-label="文稿操作">•••</button>
     </div>`;
   }
@@ -1690,7 +1712,7 @@
       ? state.drafts.find(item => item.filename === row.dataset.id) : null;
     const completionAction = draft
       ? `<button class="button" data-action="completion" style="border:0;text-align:left">${draft.manually_completed ? '取消完成标记' : '标记为已完成'}</button>` : '';
-    menu.innerHTML = `${completionAction}${draft ? '<button class="button" data-action="dialect" style="border:0;text-align:left">音变</button><button class="button" data-action="history" style="border:0;text-align:left">历史版本</button>' : ''}<button class="button" data-action="rename" style="border:0;text-align:left">重命名</button><button class="button" data-action="delete" style="border:0;text-align:left;color:var(--danger)">删除</button>`;
+    menu.innerHTML = `${completionAction}${draft ? '<button class="button" data-action="dialect" style="border:0;text-align:left">音变</button><button class="button" data-action="export-file" style="border:0;text-align:left">导出文件</button><button class="button" data-action="history" style="border:0;text-align:left">历史版本</button>' : ''}<button class="button" data-action="rename" style="border:0;text-align:left">重命名</button><button class="button" data-action="delete" style="border:0;text-align:left;color:var(--danger)">删除</button>`;
     menu.onclick = async event => {
       const action = event.target.dataset.action;
       menu.remove();
@@ -1698,6 +1720,7 @@
       if (action === 'delete') deleteTreeItem(row.dataset.kind, row.dataset.id);
       if (action === 'history') openDraftHistory(row.dataset.id);
       if (action === 'dialect' && draft) openDraftDialect(row.dataset.id);
+      if (action === 'export-file' && draft) exportDraftFile(draft);
       if (action === 'completion' && draft) queue(async () => applyResult(
         await invoke('set_draft_completed', row.dataset.id, !draft.manually_completed)));
     };
@@ -1717,6 +1740,49 @@
     menu.style.top = `${top}px`;
     menu.style.visibility = 'visible';
     setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }), 0);
+  }
+
+  async function exportDraftFile(draft) {
+    const author = await promptBox('导出文稿', '署名（可留空，最多 80 字）', draft.source_author || '', true);
+    if (author === null) return;
+    if (author.length > 80 || /[\x00-\x1f\x7f]/.test(author)) {
+      toast('署名不能超过 80 字或包含控制字符', 'error'); return;
+    }
+    queue(async () => {
+      const result = await invoke('export_draft_file', draft.filename, author.trim());
+      if (result.cancelled || !result.ok) return;
+      if (result.download) {
+        if (document.documentElement.dataset.platform === 'android') {
+          const saved = await invoke('save_draft_document', result.filename, result.content);
+          if (saved.cancelled || !saved.ok) return;
+        } else {
+          const url = URL.createObjectURL(new Blob([result.content], {type:'application/json;charset=utf-8'}));
+          const link = document.createElement('a'); link.href = url; link.download = result.filename;
+          document.body.append(link); link.click(); link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+      }
+      toast('文稿文件已导出');
+    });
+  }
+
+  function importDraftFiles(files) {
+    if (!files.length) return;
+    if (files.length > 20) { toast('一次最多导入 20 份文稿', 'error'); return; }
+    queue(async () => {
+      for (const file of files) {
+        try {
+          if (file.size > 8 * 1024 * 1024) throw new Error('文稿文件不能超过 8 MB');
+          const text = typeof file.text === 'function' ? await file.text() : await new Promise((resolve,reject) => {
+            const reader = new FileReader(); reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error('无法读取文稿文件')); reader.readAsText(file);
+          });
+          applyResult(await invoke('import_draft_file', text));
+          inspectorCell = null; renderInspector();
+          toast(`已导入 ${file.name}`);
+        } catch (error) { toast(`${file.name}：${error?.message || error}`, 'error'); }
+      }
+    });
   }
 
   async function renameTreeItem(kind, id) {
@@ -1951,7 +2017,8 @@
     const root = $('#image-line-list');
     root.innerHTML = imageExport.lines.map(line => {
       const sourceLine = Number(line.source_line);
-      const content = line.cells.map(cell => {
+      const content = line.cells.map(source => {
+        const cell = imageHighlightCell(source);
         const classes = [
           'image-line-mini-cell', cell.is_poly ? 'poly' : '',
           cell.dialect_changed ? 'dialect-changed' : '',
@@ -1971,11 +2038,16 @@
     updateImageExportSummary();
   }
 
-  function wrapImageLine(cells, maxCells) {
+  function wrapImageLine(cells, maxWidth) {
     const rows = [];
-    for (let index = 0; index < cells.length; index += maxCells) {
-      rows.push(cells.slice(index, index + maxCells));
-    }
+    let row = [], width = 0;
+    cells.forEach(cell => {
+      if (row.length && width + cell.image_width > maxWidth) {
+        rows.push(row); row = []; width = 0;
+      }
+      row.push(cell); width += cell.image_width;
+    });
+    if (row.length) rows.push(row);
     return rows;
   }
 
@@ -1995,6 +2067,36 @@
     };
   }
 
+  function imageHighlightCell(cell) {
+    return {
+      ...cell,
+      is_poly: Boolean(cell.is_poly && !cell.manual_phonetic && imageHighlights.polyphonic),
+      selected: ((cell.selected === 'manual' && imageHighlights.local_reading)
+        || (['global', 'global_recent'].includes(cell.selected) && imageHighlights.global_reading))
+        ? cell.selected : 'none',
+      manual_hl: Boolean(cell.manual_hl && imageHighlights.manual_highlight),
+      stale: Boolean(cell.stale && imageHighlights.reading_update),
+      missing_phonetic: Boolean(cell.missing_phonetic && imageHighlights.missing_phonetic),
+      manual_phonetic: imageHighlights.manual_phonetic ? cell.manual_phonetic : '',
+      dialect_changed: Boolean(cell.dialect_changed && imageHighlights.sound_change),
+    };
+  }
+
+  function renderImageHighlightControls() {
+    const root = $('#image-highlight-options');
+    if (!root) return;
+    root.innerHTML = `<label class="check-control image-highlight-all"><input type="checkbox" id="image-highlight-all"><span>全部高亮</span></label>${IMAGE_HIGHLIGHT_OPTIONS.map(([key, label]) =>
+      `<label class="check-control"><input type="checkbox" data-image-highlight="${key}"${imageHighlights[key] ? ' checked' : ''}><span>${label}</span></label>`).join('')}`;
+    const all = $('#image-highlight-all');
+    const enabled = IMAGE_HIGHLIGHT_OPTIONS.filter(([key]) => imageHighlights[key]).length;
+    all.checked = enabled === IMAGE_HIGHLIGHT_OPTIONS.length;
+    all.indeterminate = enabled > 0 && !all.checked;
+    const status = enabled === IMAGE_HIGHLIGHT_OPTIONS.length
+      ? '全部开启' : enabled ? `${enabled} 项开启` : '已关闭';
+    $('#image-highlight-settings-toggle').title = `高亮：${status}`;
+    $('#image-highlight-settings-toggle').setAttribute('aria-label', `高亮设置，${status}`);
+  }
+
   function canvasRoundRect(context, x, y, width, height, radius) {
     const right = x + width;
     const bottom = y + height;
@@ -2011,15 +2113,8 @@
     context.closePath();
   }
 
-  function fitCanvasText(context, value, maxWidth) {
-    const text = String(value || '');
-    if (context.measureText(text).width <= maxWidth) return text;
-    const chars = Array.from(text);
-    while (chars.length && context.measureText(`${chars.join('')}…`).width > maxWidth) chars.pop();
-    return chars.length ? `${chars.join('')}…` : '…';
-  }
-
   function drawImageCell(context, cell, x, y, spec, colors) {
+    cell = imageHighlightCell(cell);
     let background = '';
     if (cell.missing_phonetic) background = colors.unknownSoft;
     if (cell.selected === 'manual') background = colors.greenSoft;
@@ -2068,8 +2163,8 @@
       : cell.manual_phonetic ? colors.manualPhonetic
       : cell.dialect_changed ? colors.accent : colors.text2;
     context.fillText(
-      fitCanvasText(context, cell.phonetic, spec.cellWidth - 6),
-      x + spec.cellWidth / 2, y + spec.phonCenterY);
+      cell.phonetic || '',
+      x + spec.cellWidth / 2, y + spec.phonCenterY, spec.cellWidth - 12);
   }
 
   function drawImageNotice(canvas, message) {
@@ -2114,8 +2209,9 @@
       group.rows.forEach(row => {
         let x = spec.paddingX;
         row.forEach(cell => {
-          drawImageCell(context, cell, x, y, spec, colors);
-          x += spec.cellWidth;
+          const cellSpec = { ...spec, cellWidth: cell.image_width };
+          drawImageCell(context, cell, x, y, cellSpec, colors);
+          x += cellSpec.cellWidth;
         });
         y += spec.cellHeight + spec.rowGap;
       });
@@ -2159,17 +2255,22 @@
         radius: scaled(baseSpec.radius),
       };
       const maxWidth = spec.width - spec.paddingX * 2;
-      const maxCells = Math.max(1, Math.floor(maxWidth / spec.cellWidth));
+      const measure = document.createElement('canvas').getContext('2d');
+      measure.font = `${spec.phonSize}px Cambria, "Times New Roman", serif`;
       const groups = included.map(line => ({
         sourceLine: line.source_line,
-        rows: line.blank ? [[]] : wrapImageLine(line.cells, maxCells),
+        rows: line.blank ? [[]] : wrapImageLine(line.cells.map(cell => ({
+          ...cell,
+          image_width: Math.min(maxWidth, Math.max(spec.cellWidth,
+            Math.ceil(measure.measureText(cell.phonetic || '').width) + 12)),
+        })), maxWidth),
       }));
       const widestRow = groups.reduce(
         (widest, group) => Math.max(
-          widest, ...group.rows.map(row => row.length)), 1);
+          widest, ...group.rows.map(row => row.reduce((sum, cell) => sum + cell.image_width, 0))), spec.cellWidth);
       spec.width = Math.min(
         baseSpec.width,
-        spec.paddingX * 2 + widestRow * spec.cellWidth);
+        spec.paddingX * 2 + widestRow);
       const contentHeight = groups.reduce(
         (sum, group) => sum + group.rows.length * (spec.cellHeight + spec.rowGap) + spec.lineGap, 0) - spec.lineGap;
       return {
@@ -2199,7 +2300,9 @@
       imageExport.ready = true;
       $('#image-preview-meta').textContent = `字符 + 音标 · PNG · ${canvas.width} × ${canvas.height} px`;
       setImagePreviewStatus(
-        scale < 1 ? `长文稿已自动缩放至 ${Math.round(scale * 100)}%` : '样式与正文编辑器一致');
+        scale < 1 ? `长文稿已自动缩放至 ${Math.round(scale * 100)}%`
+          : IMAGE_HIGHLIGHT_OPTIONS.every(([key]) => imageHighlights[key])
+            ? '样式与正文编辑器一致' : '高亮仅影响图片，不改动文稿');
     } catch (error) {
       console.error(error);
       drawImageNotice(canvas, '图片预览失败，请重试');
@@ -2243,6 +2346,8 @@
     };
     $('#export-dialog').close();
     $('#image-export-dialog').showModal();
+    $('#image-highlight-settings').open = false;
+    renderImageHighlightControls();
     renderImageLineList();
     renderImageCanvas();
     try {
@@ -2311,6 +2416,35 @@
     content.scrollTop = top;
     requestAnimationFrame(() => {
       if (content.dataset.schemeTab === schemeTab) content.scrollTop = top;
+    });
+  }
+
+  // Keep the editor window proportional to the active page instead of leaving
+  // a wide empty canvas around compact mapping/rule tables. The bounds keep
+  // the header/meta fields usable and prevent long content from exceeding the
+  // desktop viewport. Mobile keeps the existing full-width dialog.
+  let schemeDialogResizeFrame = null;
+  function scheduleSchemeDialogResize() {
+    cancelAnimationFrame(schemeDialogResizeFrame);
+    schemeDialogResizeFrame = requestAnimationFrame(() => {
+      schemeDialogResizeFrame = null;
+      const dialog = $('#scheme-dialog');
+      const content = $('#scheme-content');
+      if (!dialog || !content || window.matchMedia('(max-width: 700px)').matches) {
+        dialog?.style.removeProperty('--scheme-dialog-width');
+        return;
+      }
+      const root = content.firstElementChild;
+      if (!root) return;
+      const candidates = [
+        '.scheme-options-intro', '.option-groups',
+        '.scheme-map-sections', '.scheme-rule-sections',
+        '.diff-controls', '.diff-group',
+      ].flatMap(selector => [...root.querySelectorAll(selector)]);
+      const contentWidth = Math.max(0, ...candidates.map(node => node.getBoundingClientRect().width));
+      const viewportWidth = Math.max(0, window.innerWidth - 34);
+      const width = Math.min(viewportWidth, Math.max(680, Math.ceil(contentWidth + 36)));
+      dialog.style.setProperty('--scheme-dialog-width', `${width}px`);
     });
   }
 
@@ -2397,6 +2531,7 @@
     if (schemeTab === 'rules') renderSchemeRules();
     if (schemeTab === 'tools') renderSchemeTools();
     updateSchemeHistoryButtons();
+    scheduleSchemeDialogResize();
   }
 
   function renderSchemeOptions() {
@@ -2545,6 +2680,7 @@
       markSchemeDirty();
     });
     restoreSchemeEditorView();
+    scheduleSchemeDialogResize();
   }
 
   function mapOrder(section) {
@@ -2559,20 +2695,38 @@
     return order;
   }
 
+  // Share bounded, content-based column sizes across every row of a section.
+  // Input elements don't expose their text as an intrinsic grid width.
+  function schemeTableSizing(sources, targets, descriptions = [], rules = false) {
+    const size = (values, minimum, maximum) => Math.max(minimum, Math.min(maximum,
+      24 + Math.max(0, ...values.map(value => Array.from(String(value || '')).reduce(
+        (width, char) => width + (char.codePointAt(0) > 0x2e80 ? 14 : 9), 0)))));
+    const source = size(sources, 110, 280);
+    const target = size(targets, 100, 240);
+    const description = size(descriptions, 160, 340);
+    const width = source + target + description + 84 + (rules ? 124 : 0);
+    return `--source-size:${source}px;--target-size:${target}px;--table-width:${width}px`;
+  }
+
   function renderSchemeMaps() {
     captureSchemeEditorView();
     schemeDraft.maps ||= {};
     schemeDraft.labels ||= {};
     schemeDraft.parse_order ||= {};
-    $('#scheme-content').innerHTML = MAP_SECTIONS.map(([section, title]) => {
+    const entries = MAP_SECTIONS.flatMap(([section]) => mapOrder(section).map(key => [
+      key, schemeDraft.maps[section][key], schemeDraft.labels[section]?.[key],
+    ]));
+    const sizing = schemeTableSizing(entries.map(row => row[0]), entries.map(row => row[1]), entries.map(row => row[2]));
+    $('#scheme-content').innerHTML = `<div class="scheme-map-sections" style="${sizing}">` + MAP_SECTIONS.map(([section, title]) => {
       const rows = mapOrder(section);
       return `<section class="scheme-section ${rows.length ? '' : 'empty'}" data-map-section="${section}">
         <div class="section-heading"><h3>${title}</h3><button class="button" data-add-map="${section}">新增项</button></div>
         ${rows.length ? `<div class="data-table"><div class="table-row map header"><span>PBOC 项</span><span>输出</span><span>中文说明</span><span>操作</span></div>
         ${rows.map((source, index) => mapRowHtml(section, title, source, index)).join('')}</div>` : ''}</section>`;
-    }).join('');
+    }).join('') + '</div>';
     bindSchemeMapEvents();
     restoreSchemeEditorView();
+    scheduleSchemeDialogResize();
   }
 
   function mapRowHtml(section, title, source, index) {
@@ -2580,7 +2734,7 @@
     const label = schemeDraft.labels?.[section]?.[source] || '';
     return `<div class="table-row map" data-section="${section}" data-index="${index}" data-source="${esc(source)}">
       <label><input data-field="source" value="${esc(source)}" aria-label="${esc(title)} PBOC 项"></label><label><input data-field="target" value="${esc(target)}" aria-label="${esc(title)}输出"></label>
-      <label><input data-field="label" value="${esc(label)}" aria-label="${esc(title)}中文说明"></label><span class="order-actions"><button type="button" class="icon-button small drag-handle" data-drag-map title="拖动排序；聚焦后可用方向键" aria-label="拖动排序"><i aria-hidden="true"></i></button><button type="button" class="icon-button small copy-item" data-copy-map title="复制" aria-label="复制映射项"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5" y="5" width="7" height="7" rx="1"></rect><path d="M4 10H3.5A1.5 1.5 0 0 1 2 8.5v-5A1.5 1.5 0 0 1 3.5 2h5A1.5 1.5 0 0 1 10 3.5V4"></path></svg></button><button type="button" class="icon-button small" data-delete-map title="删除" aria-label="删除">×</button></span></div>`;
+      <label><input data-field="label" value="${esc(label)}" placeholder="中文说明（可选）" aria-label="${esc(title)}中文说明"></label><span class="order-actions"><button type="button" class="icon-button small drag-handle" data-drag-map title="拖动排序；聚焦后可用方向键" aria-label="拖动排序"><i aria-hidden="true"></i></button><button type="button" class="icon-button small copy-item" data-copy-map title="复制" aria-label="复制映射项"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5" y="5" width="7" height="7" rx="1"></rect><path d="M4 10H3.5A1.5 1.5 0 0 1 2 8.5v-5A1.5 1.5 0 0 1 3.5 2h5A1.5 1.5 0 0 1 10 3.5V4"></path></svg></button><button type="button" class="icon-button small" data-delete-map title="删除" aria-label="删除">×</button></span></div>`;
   }
 
   function bindOrderDragging(selector, getItems, setItems, rerender) {
@@ -2772,7 +2926,9 @@
     captureSchemeEditorView();
     schemeDraft.rules ||= {};
     schemeDraft.options ||= {};
-    $('#scheme-content').innerHTML = `<div class="scheme-rule-sections">${RULE_SECTIONS.map(([section, title]) => {
+    const allRules = RULE_SECTIONS.flatMap(([section]) => schemeDraft.rules[section] || []);
+    const sizing = schemeTableSizing(allRules.map(rule => typeof rule[0] === 'object' ? lookupPreview(rule[0]) : rule[0]), allRules.map(rule => rule[1]), allRules.map(rule => rule[2]), true);
+    $('#scheme-content').innerHTML = `<div class="scheme-rule-sections" style="${sizing}">${RULE_SECTIONS.map(([section, title]) => {
       const rules = schemeDraft.rules[section] ||= [];
       const option = { pharyngeal_relax: 'improve_pharyngeal', syllable_relax: 'improve_syllable' }[section];
       const toggle = option ? `<label class="switch" title="${esc(SCHEME_OPTION_LABELS[option])}"><input type="checkbox" data-rule-option="${option}" ${schemeDraft.options[option] ? 'checked' : ''} aria-label="${esc(SCHEME_OPTION_LABELS[option])}"><span></span></label>` : '';
@@ -2787,6 +2943,7 @@
       markSchemeDirty();
     });
     bindSchemeRuleEvents();
+    scheduleSchemeDialogResize();
   }
 
   function ruleRowHtml(section, title, rule, index) {
@@ -2799,7 +2956,7 @@
       <div class="rule-field"><button type="button" class="rule-mode-toggle ${mapped ? 'mapped' : ''}" data-rule-mode="${mapped ? 'text' : 'map'}" title="切换为${mapped ? '直接文本' : '基础映射'}" aria-label="${esc(title)}查找方式：${mapped ? '基础映射' : '直接文本'}，点击切换">${mapped ? '基础映射' : '直接文本'}</button></div>
       <div class="rule-field"><div class="rule-lookup-control"><input data-rule-field="old" value="${esc(lookup)}" ${mapped ? 'readonly' : ''} aria-label="${esc(title)}查找内容">${mapped ? '<button class="button" data-edit-lookup>选择</button>' : ''}</div></div>
       <label class="rule-field"><input data-rule-field="new" value="${esc(replacement)}" aria-label="${esc(title)}替换内容"></label>
-      <label class="rule-field"><input data-rule-field="description" value="${esc(description)}" placeholder="可选" aria-label="${esc(title)}中文说明"></label>
+      <label class="rule-field"><input data-rule-field="description" value="${esc(description)}" placeholder="中文说明（可选）" aria-label="${esc(title)}中文说明"></label>
       <span class="order-actions"><button type="button" class="icon-button small drag-handle" data-drag-rule title="拖动排序；聚焦后可用方向键" aria-label="拖动排序"><i aria-hidden="true"></i></button><button type="button" class="icon-button small copy-item" data-copy-rule title="复制" aria-label="复制替换规则"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5" y="5" width="7" height="7" rx="1"></rect><path d="M4 10H3.5A1.5 1.5 0 0 1 2 8.5v-5A1.5 1.5 0 0 1 3.5 2h5A1.5 1.5 0 0 1 10 3.5V4"></path></svg></button><button type="button" class="icon-button small" data-delete-rule title="删除" aria-label="删除">×</button></span></div>`;
   }
 
@@ -2917,6 +3074,7 @@
     };
     if (comparison) runSchemeDiff();
     restoreSchemeEditorView();
+    scheduleSchemeDialogResize();
   }
 
   async function runSchemeDiff() {
@@ -2931,15 +3089,11 @@
     $('#diff-summary').innerHTML = items.length
       ? `<strong>共 ${items.length} 处差异</strong>`
       : '<strong>两个方案一致</strong><span>没有发现差异</span>';
-    $('#diff-list').innerHTML = items.length ? `<div class="diff-column-head" aria-hidden="true">
-        <span>差异项目</span>
-        <span>当前值</span>
-        <i></i>
-        <span>对比值</span>
-      </div>${['选项', '基础映射', '附加替换']
+    $('#diff-list').innerHTML = items.length ? `${['选项', '基础映射', '附加替换']
         .filter(category => grouped[category]?.length)
-        .map(category => `<section class="diff-group">
+        .map(category => `<section class="diff-group ${grouped[category].every(item => [item.before, item.after].every(value => value == null || (typeof value !== 'object' && String(value).length <= 16))) ? 'compact' : ''}" style="${diffGroupSizing(grouped[category])}">
           <h3><span>${category}</span><small>${grouped[category].length} 项</small></h3>
+          <div class="diff-column-head" aria-hidden="true"><span>差异项目</span><span>当前值</span><i></i><span>对比值</span></div>
           ${grouped[category].map(item => `<article class="diff-entry">
             <header><strong>${esc(diffItemLabel(item))}</strong></header>
             <div class="diff-value before">${displayDiffValue(item.before, item.category, item)}</div>
@@ -2947,6 +3101,28 @@
             <div class="diff-value after">${displayDiffValue(item.after, item.category, item)}</div>
           </article>`).join('')}</section>`).join('')}`
       : '<div class="diff-empty-state"><strong>没有差异</strong><span>当前内容与所选方案完全一致。</span></div>';
+    scheduleSchemeDialogResize();
+  }
+
+  function diffGroupSizing(items) {
+    const textWidth = text => Array.from(String(text ?? '')).reduce(
+      (width, char) => width + (char.codePointAt(0) > 0x2e80 ? 12 : 7), 0);
+    const label = Math.max(120, Math.min(260,
+      16 + Math.max(...items.map(item => textWidth(diffItemLabel(item))))));
+    const valueWidth = value => {
+      if (typeof value === 'boolean') return 56;
+      if (!Array.isArray(value)) return textWidth(value == null ? '无' : typeof value === 'object' ? JSON.stringify(value) : value) + 20;
+      return Math.max(80, ...value.map(rule => {
+        const source = rule?.[0];
+        const text = typeof source === 'object'
+          ? `基础映射：${(source?.parts || []).map(([section, key]) => `${SECTION_NAMES[section] || section} ${key}`).join(' + ')}`
+          : String(source || '空文本');
+        return textWidth(text) + textWidth(rule?.[1]) + 48;
+      }));
+    };
+    const value = Math.max(64, Math.min(380,
+      Math.max(...items.flatMap(item => [valueWidth(item.before), valueWidth(item.after)]))));
+    return `--diff-label-size:${label}px;--diff-value-size:${value}px;--diff-width:${label + value * 2 + 24}px`;
   }
 
   function diffItemLabel(item) {
@@ -3042,7 +3218,7 @@
     $('#lookup-preview').textContent = lookupPreview(collectLookupExpression()) || '（空）';
   }
 
-  function promptBox(title, label, initial = '') {
+  function promptBox(title, label, initial = '', allowEmpty = false) {
     return new Promise(resolve => {
       const dialog = $('#prompt-dialog');
       const input = $('#prompt-input');
@@ -3057,7 +3233,7 @@
         if (!submitAfterComposition) return;
         submitAfterComposition = false;
         setTimeout(() => {
-          if (dialog.open && input.value.trim()) dialog.close('default');
+          if (dialog.open && (allowEmpty || input.value.trim())) dialog.close('default');
         }, 0);
       };
       input.onkeydown = event => {
@@ -3067,7 +3243,7 @@
           return;
         }
         event.preventDefault();
-        if (input.value.trim()) dialog.close('default');
+        if (allowEmpty || input.value.trim()) dialog.close('default');
       };
       dialog.onclose = () => {
         input.oncompositionstart = null;
@@ -3091,7 +3267,100 @@
     });
   }
 
+  let batchPhoneticPreview = null;
+  let batchPhoneticRequest = 0;
+  function invalidateBatchPhonetics() {
+    batchPhoneticRequest += 1;
+    batchPhoneticPreview = null;
+    $('#batch-phonetic-preview').innerHTML = '';
+    $('#batch-phonetic-status').textContent = '';
+    $('#batch-phonetic-count').textContent = '';
+    $('#apply-batch-phonetics').disabled = true;
+  }
+
+  function setBatchTab(tab) {
+    const importing = tab === 'phonetics';
+    $('#batch-list').hidden = importing;
+    $('#batch-phonetics').hidden = !importing;
+    $('#batch-phonetic-footer').hidden = !importing;
+    $$('#batch-tabs button').forEach(button => {
+      const active = button.dataset.batchTab === tab;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+  }
+
+  function batchPhoneticChoices() {
+    return $$('[data-phonetic-index]', $('#batch-phonetic-preview')).map(row => {
+      if (!$('input[type="checkbox"]', row).checked) return null;
+      return $('.batch-phonetic-choice', row)?.value || row.dataset.phonetic || '';
+    });
+  }
+
+  function updateBatchPhoneticChoices() {
+    const choices = batchPhoneticChoices();
+    const pending = choices.filter(value => value === '').length;
+    const selected = choices.filter(Boolean).length;
+    $('#batch-phonetic-count').textContent = pending
+      ? `${selected} 字已选，${pending} 字待选候选` : `已选 ${selected} 字 · 可一次撤回`;
+    $('#apply-batch-phonetics').disabled = !batchPhoneticPreview || !selected || Boolean(pending);
+  }
+
+  async function previewBatchPhonetics() {
+    invalidateBatchPhonetics();
+    const request = batchPhoneticRequest;
+    const text = $('#batch-phonetic-input').value;
+    const status = $('#batch-phonetic-status');
+    status.classList.remove('error');
+    status.textContent = '正在匹配…';
+    const button = $('#preview-batch-phonetics');
+    button.disabled = true;
+    try {
+      const result = await invoke('preview_manual_phonetics', text);
+      if (request !== batchPhoneticRequest || !$('#batch-dialog').open) return;
+      batchPhoneticPreview = { ...result, text };
+      status.textContent = `匹配 ${result.count} 字${result.multiple ? `，${result.multiple} 字有多个候选，请选择或取消勾选` : ''}。应用后覆盖所勾选位置的手动音标，优先于音变。`;
+      $('#batch-phonetic-preview').innerHTML = `<div class="batch-phonetic-head" aria-hidden="true"><span>字 / 位置</span><span>当前音标</span><span>替换为</span></div>${result.items.map(item => `
+        <div class="batch-phonetic-row" data-phonetic-index="${item.index}" data-phonetic="${item.candidates.length === 1 ? esc(item.candidates[0]) : ''}">
+          <label class="batch-phonetic-char"><input type="checkbox" checked aria-label="替换第 ${item.line + 1} 行第 ${item.column + 1} 字 ${esc(item.char)}"><span>${esc(item.char)}</span><small>${item.line + 1}:${item.column + 1}</small></label>
+          <span class="batch-phonetic-before" title="${item.had_manual ? '已有手动音标' : '当前有效音标'}">${esc(item.before)}</span>
+          ${item.candidates.length > 1 ? `<select class="select batch-phonetic-choice" aria-label="选择 ${esc(item.char)} 的音标"><option value="">选择候选</option>${item.candidates.map(value => `<option value="${esc(value)}">${esc(value)}</option>`).join('')}</select>` : `<span class="batch-phonetic-after">${esc(item.candidates[0])}</span>`}
+        </div>`).join('')}`;
+      enhanceSelects($('#batch-phonetic-preview'));
+      $('#batch-phonetic-preview').onchange = updateBatchPhoneticChoices;
+      updateBatchPhoneticChoices();
+    } catch (error) {
+      if (request !== batchPhoneticRequest) return;
+      status.classList.add('error');
+      status.textContent = error?.message || String(error);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function applyBatchPhonetics() {
+    const preview = batchPhoneticPreview;
+    const choices = batchPhoneticChoices();
+    if (!preview || !choices.some(Boolean) || choices.some(value => value === '')) return;
+    $('#apply-batch-phonetics').disabled = true;
+    await queue(async () => {
+      try {
+        const result = await invoke('apply_manual_phonetics', preview.text, preview.token, choices);
+        applyResult(result.editor);
+        $('#batch-dialog').close();
+        toast(`已替换 ${result.count} 字的音标，可一次撤回`);
+      } catch (error) {
+        invalidateBatchPhonetics();
+        const status = $('#batch-phonetic-status');
+        status.classList.add('error');
+        status.textContent = error?.message || String(error);
+      }
+    });
+  }
+
   async function openBatchEditor() {
+    invalidateBatchPhonetics();
+    setBatchTab('readings');
     const items = await invoke('get_polyphonic_summary');
     const root = $('#batch-list');
     root.innerHTML = items.length ? `
@@ -3164,7 +3433,10 @@
       root.innerHTML = `<section class="maintenance-section"><h3>基本操作</h3><ol class="guide-list">
           <li>直接在编辑区输入或粘贴汉字，正文会实时显示注音。</li>
           <li>点击正文中的字，在右侧查看读音和释义；多音字可选择当前读音。</li>
-          <li>右侧“修改音标”可单独修改此处的最终音标，优先于音变；“恢复自动”清除手动修改。修改随文稿保存，支持撤回、重做，并用于复制和导出。</li>
+          <li>右侧“修改音标”可单独修改此处的最终音标，优先于音变；“应用到本文同字”把该手动音标覆盖到本文所有同字（不含方括号内容），“恢复自动”清除此处手动修改。修改随文稿保存，支持撤回、重做，并用于复制和导出。</li>
+          <li>更多工具 → 批量 → 替换音标：粘贴整篇“字(音标)”文本，预览后按出现位置替换；多个候选需逐处选择或取消勾选。正文保持不变，整批可一次撤回。</li>
+          <li>文稿更多菜单 → 导出文件：填写署名后保存为 .pboc.json 文件。拖入窗口或通过更多工具 → 导入文稿可新建副本；保留正文、读音和文稿音变，不包含个人转写方案或历史记录。来源署名显示在文稿库中。</li>
+          <li>导出图片时，“复制图片”左侧的“高亮”可分别开关各类配色，仅影响图片，不会清除正文标记或更改读音。</li>
           <li>同一个字出现多次时，可在读音右侧点击“全局”，逐处处理已有的手动选择。</li>
           <li>拖动、Shift+点击或 Shift+方向键可以选择文本；选区可复制原文或音标。</li>
           <li>导出支持 PBOC、Suno、原文及组合内容。音变、映射与附加替换会随方案保存；咽化和特殊音节改善可在对应规则标题旁开关。导出设置可转换标点、清除无效换行或清理 Suno 输出。</li>
@@ -3789,6 +4061,28 @@
       await invoke('restart_app');
     };
     $('#new-draft-button').onclick = () => queue(async () => applyResult(await invoke('new_draft')));
+    $('#import-draft-button').onclick = () => $('#import-draft-input').click();
+    $('#import-draft-input').onchange = event => {
+      const files = Array.from(event.target.files || []); event.target.value = '';
+      importDraftFiles(files);
+    };
+    const hasDroppedFiles = event => Array.from(event.dataTransfer?.types || []).includes('Files');
+    document.addEventListener('dragover', event => {
+      if (!hasDroppedFiles(event)) return;
+      event.preventDefault(); event.dataTransfer.dropEffect = 'copy';
+      document.body.classList.add('draft-file-drop');
+    }, true);
+    document.addEventListener('dragleave', event => {
+      if (!event.relatedTarget) document.body.classList.remove('draft-file-drop');
+    }, true);
+    document.addEventListener('drop', event => {
+      if (!hasDroppedFiles(event)) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      document.body.classList.remove('draft-file-drop');
+      if (!state || !editor) { toast('请等待软件启动完成后再导入', 'error'); return; }
+      importDraftFiles(Array.from(event.dataTransfer.files || []));
+    }, true);
+    window.addEventListener('blur', () => document.body.classList.remove('draft-file-drop'));
     $('#new-folder-button').onclick = async () => {
       const name = await promptBox('新建文件夹', '文件夹名称', '新建文件夹');
       if (name) queue(async () => applyResult(await invoke('create_group', name, null)));
@@ -3814,6 +4108,14 @@
       toast(mode === 'scheme' ? '已恢复跟随方案音变' : '文稿音变已保存');
     };
     $('#close-batch').onclick = () => $('#batch-dialog').close();
+    $('#batch-dialog').addEventListener('close', invalidateBatchPhonetics);
+    $('#batch-tabs').onclick = event => {
+      const button = event.target.closest('[data-batch-tab]');
+      if (button) setBatchTab(button.dataset.batchTab);
+    };
+    $('#batch-phonetic-input').addEventListener('input', invalidateBatchPhonetics);
+    $('#preview-batch-phonetics').onclick = previewBatchPhonetics;
+    $('#apply-batch-phonetics').onclick = applyBatchPhonetics;
     $('#maintenance-tabs').onclick = event => {
       const button = event.target.closest('button');
       if (!button) return;
@@ -3888,6 +4190,28 @@
     $('#copy-export-button').onclick = async () => { await writeClipboard($('#export-output').value); richClipboard = null; toast('导出内容已复制'); };
     $('#open-image-export-button').onclick = openImageExport;
     $('#close-image-export').onclick = () => $('#image-export-dialog').close();
+    document.addEventListener('click', event => {
+      if (!event.target.closest('.image-highlight-settings')) $('#image-highlight-settings').open = false;
+    });
+    $('#image-highlight-settings').addEventListener('keydown', event => {
+      if (event.key === 'Escape' && event.currentTarget.open) {
+        event.preventDefault(); event.stopPropagation();
+        event.currentTarget.open = false;
+        $('#image-highlight-settings-toggle').focus();
+      }
+    });
+    $('#image-highlight-options').onchange = event => {
+      const input = event.target;
+      if (input.id === 'image-highlight-all') {
+        IMAGE_HIGHLIGHT_OPTIONS.forEach(([key]) => { imageHighlights[key] = input.checked; });
+      } else if (IMAGE_HIGHLIGHT_OPTIONS.some(([key]) => key === input.dataset.imageHighlight)) {
+        imageHighlights[input.dataset.imageHighlight] = input.checked;
+      } else return;
+      renderImageHighlightControls();
+      renderImageLineList();
+      renderImageCanvas();
+      persistUiPreference('image_highlights', clone(imageHighlights));
+    };
     $('#image-line-list').onchange = event => {
       const input = event.target.closest('[data-image-line]');
       if (!input) return;
@@ -3941,6 +4265,28 @@
       }
     };
     $('#edit-scheme-button').onclick = () => openSchemeEditor();
+    const schemeMore = $('#scheme-more-button');
+    const closeSchemeMore = () => {
+      schemeMore.setAttribute('aria-expanded', 'false');
+      schemeMore.closest('.scheme-file-actions').classList.remove('expanded');
+    };
+    schemeMore.onclick = () => {
+      const expanded = schemeMore.getAttribute('aria-expanded') !== 'true';
+      schemeMore.setAttribute('aria-expanded', String(expanded));
+      schemeMore.closest('.scheme-file-actions').classList.toggle('expanded', expanded);
+    };
+    $('#scheme-file-menu').addEventListener('click', event => {
+      if (event.target.closest('button')) closeSchemeMore();
+    });
+    $('.scheme-file-actions').addEventListener('keydown', event => {
+      if (event.key === 'Escape' && schemeMore.getAttribute('aria-expanded') === 'true') {
+        event.preventDefault(); event.stopPropagation(); closeSchemeMore(); schemeMore.focus();
+      }
+    });
+    document.addEventListener('click', event => {
+      if (!event.target.closest('.scheme-file-actions')) closeSchemeMore();
+    });
+    $('#scheme-dialog').addEventListener('close', closeSchemeMore);
     $('#close-scheme-button').onclick = () => $('#scheme-dialog').close();
     $('#scheme-undo').onclick = () => schemeHistory('undo');
     $('#scheme-redo').onclick = () => schemeHistory('redo');
@@ -4060,6 +4406,7 @@
     $('#scheme-dialog').addEventListener('close', () => {
       captureSchemeEditorView();
     });
+    window.addEventListener('resize', scheduleSchemeDialogResize, { passive: true });
     $('#scheme-content').addEventListener('scroll', () => {
       captureSchemeEditorView();
     }, { passive: true });
@@ -4677,6 +5024,22 @@
       set_selection: async (al, ac, li, ci) => { mock.selection = [[al, ac], [li, ci]]; mock.cursor = [li, ci]; return clone(mock); },
       editor_action: async () => clone(mock), get_copy_payload: async () => ({ text: mock.raw, buffer: [], cell_info: [] }), get_phonetic_text: async () => 'kˤro[n]',
       reading_conflicts: async () => [], apply_reading: async () => clone(mock),
+      apply_manual_phonetic_to_same_char: async (li, ci) => {
+        const source = mock.lines[li][ci];
+        if (!source.manual_phonetic || source.in_bracket) throw new Error('请先为此处设置手动音标');
+        let count = 0, total = 0;
+        mock.lines.flat().forEach(cell => {
+          if (cell.char !== source.char || cell.in_bracket) return;
+          total += 1;
+          if (cell.manual_phonetic !== source.manual_phonetic) {
+            cell.manual_phonetic = source.manual_phonetic;
+            cell.effective_phonetic = source.manual_phonetic;
+            cell.missing_phonetic = false;
+            count += 1;
+          }
+        });
+        return {count, total, editor:clone(mock)};
+      },
       set_manual_phonetic: async (li, ci, value) => {
         const cell = mock.lines[li][ci];
         cell.manual_phonetic = value;

@@ -163,8 +163,96 @@ class ManualPhoneticTests(unittest.TestCase):
         self.assertEqual(result['lines'][0][3]['effective_phonetic'], 'ti[ŋ]')
         self.assertEqual(self.api.get_cell_details(0, 3)['options'], [])
 
+    def test_apply_to_same_char_is_atomic_and_overwrites_local_overrides(self):
+        self.api.buf = EditorBuffer(self.api.mapping)
+        self.api.buf.insert_chars_raw('[甲]甲乙\n甲甲[甲]')
+        self.api.set_manual_phonetic(0, 3, 'tiŋ˦˨')
+        self.api.set_manual_phonetic(1, 0, 'other')
+        source = self.api.get_cell_details(0, 3)
+        mapping_before = copy.deepcopy(self.api.mapping)
+        history = len(self.api.buf.undo_stack)
+        saved = len(self.saved)
+        result = self.api.apply_manual_phonetic_to_same_char(
+            0, 3, '甲', 'tiŋ˦˨', source['draft_id'])
+        self.assertEqual((result['count'], result['total']), (2, 3))
+        self.assertEqual(len(self.api.buf.undo_stack), history + 1)
+        self.assertEqual(len(self.saved), saved + 1)
+        for li, ci in ((0, 3), (1, 0), (1, 1)):
+            self.assertEqual(self.api.buf.cell_info[li][ci]['manual_phonetic'], 'tiŋ˦˨')
+        for li, ci in ((0, 1), (0, 4), (1, 3)):
+            self.assertNotIn('manual_phonetic', self.api.buf.cell_info[li][ci])
+        self.assertEqual(self.api.mapping, mapping_before)
+        self.assertEqual(self.api.export_text('raw'), '[甲]甲乙\n甲甲[甲]')
+        self.assertEqual(self.api.export_text('phon'), '[甲] tiŋ˦˨ lən\ntiŋ˦˨ tiŋ˦˨ [甲]')
+        self.assertIn('tiŋ˦˨ tiŋ˦˨', self.api.export_text('suno'))
+        image = self.api.get_image_export_data()['lines']
+        self.assertEqual([cell['phonetic'] for cell in image[1]['cells']], ['tiŋ˦˨', 'tiŋ˦˨'])
+        self.api.editor_action('undo')
+        self.assertEqual(self.api.buf.cell_info[1][0]['manual_phonetic'], 'other')
+        self.assertNotIn('manual_phonetic', self.api.buf.cell_info[1][1])
+        self.assertEqual(self.api.buf.cell_info[0][3]['manual_phonetic'], 'tiŋ˦˨')
+        self.api.editor_action('redo')
+        self.assertEqual(self.api.buf.cell_info[1][0]['manual_phonetic'], 'tiŋ˦˨')
+
+    def test_apply_to_same_char_noop_does_not_add_history(self):
+        self.api.set_manual_phonetic(0, 0, 'ti')
+        self.api.apply_manual_phonetic_to_same_char(0, 0)
+        history, saved = len(self.api.buf.undo_stack), len(self.saved)
+        result = self.api.apply_manual_phonetic_to_same_char(0, 0)
+        self.assertEqual(result['count'], 0)
+        self.assertEqual(len(self.api.buf.undo_stack), history)
+        self.assertEqual(len(self.saved), saved)
+
+    def test_apply_to_same_char_rejects_stale_or_nonmanual_source(self):
+        with self.assertRaises(ValueError):
+            self.api.apply_manual_phonetic_to_same_char(0, 0)
+        self.api.set_manual_phonetic(0, 0, 'ti')
+        history, saved = len(self.api.buf.undo_stack), len(self.saved)
+        for args in ((-1, 0), (0, 99), (0, 0, '乙'),
+                     (0, 0, '甲', 'old'), (0, 0, '甲', 'ti', 'other.json')):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.api.apply_manual_phonetic_to_same_char(*args)
+        self.assertEqual(len(self.api.buf.undo_stack), history)
+        self.assertEqual(len(self.saved), saved)
+        self.assertNotIn('manual_phonetic', self.api.buf.cell_info[0][1])
+
+    def test_apply_to_same_char_rejects_bracket_source(self):
+        self.api.buf = EditorBuffer(self.api.mapping)
+        self.api.buf.insert_chars_raw('[甲]甲')
+        self.api.buf.cell_info[0][1]['manual_phonetic'] = 'ti'
+        with self.assertRaises(ValueError):
+            self.api.apply_manual_phonetic_to_same_char(0, 1)
+        self.assertEqual(self.saved, [])
+        self.assertEqual(self.api.buf.undo_stack, [])
+
+    def test_image_highlights_preferences_are_filtered_and_default_enabled(self):
+        with patch('web_api._save_ui_preferences') as save:
+            self.api.set_ui_preference('image_highlights', {
+                'manual_phonetic': False, 'polyphonic': False, 'unrelated': False})
+            preferences = save.call_args.args[0]['image_highlights']
+            self.assertEqual(set(preferences), set(web_api._IMAGE_HIGHLIGHT_KEYS))
+            self.assertFalse(preferences['manual_phonetic'])
+            self.assertFalse(preferences['polyphonic'])
+            self.assertTrue(preferences['sound_change'])
+            self.api.set_ui_preference('image_highlights', None)
+            self.assertTrue(all(save.call_args.args[0]['image_highlights'].values()))
+
 
 class ManualPhoneticPersistenceTests(unittest.TestCase):
+    def test_image_highlights_roundtrip_preserves_other_preferences(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(
+                web_api, '_UI_STATE_PATH', os.path.join(root, 'ui.json')):
+            web_api._save_ui_preferences({'selection_copy_mode': 'phon'})
+            api = web_api.WebApi.__new__(web_api.WebApi)
+            api.set_ui_preference('image_highlights', {
+                'polyphonic': False, 'manual_phonetic': False})
+            saved = web_api._load_ui_preferences()
+            self.assertEqual(saved['selection_copy_mode'], 'phon')
+            self.assertFalse(saved['image_highlights']['polyphonic'])
+            self.assertFalse(saved['image_highlights']['manual_phonetic'])
+            self.assertTrue(saved['image_highlights']['sound_change'])
+            self.assertEqual(len(saved['image_highlights']), 8)
+
     def test_save_reload_history_and_completion_keep_override(self):
         with tempfile.TemporaryDirectory() as root:
             patches = {
@@ -196,6 +284,8 @@ class ManualPhoneticPersistenceTests(unittest.TestCase):
         styles = (root / 'web/styles.css').read_text(encoding='utf-8')
         self.assertIn('edit-manual-phonetic', script)
         self.assertIn('reset-manual-phonetic', script)
+        self.assertIn('apply-manual-phonetic-to-same', script)
+        self.assertIn('aria-label="应用到本文同字"', script)
         self.assertIn('aria-label="修改音标"', script)
         self.assertIn('aria-label="恢复自动"', script)
         self.assertIn('class="inspector-reading-row">${readingControl}${manualActions}', script)

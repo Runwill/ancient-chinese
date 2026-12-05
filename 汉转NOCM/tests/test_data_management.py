@@ -592,8 +592,8 @@ class WebAssetContractTests(unittest.TestCase):
         self.assertIn(
             'schemeDraft.rules[section].splice(index + 1, 0, '
             'clone(schemeDraft.rules[section][index]));', script)
-        self.assertIn('minmax(180px, 1.4fr) 88px;', styles)
-        self.assertIn('minmax(180px, 1fr) 84px;', styles)
+        self.assertIn('minmax(140px, 1fr) 84px;', styles)
+        self.assertIn('minmax(130px, 1fr) 84px;', styles)
 
     def test_editor_supports_persistent_ctrl_wheel_zoom(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1061,22 +1061,21 @@ class SchemeToolTests(unittest.TestCase):
         })
 
         self.assertTrue(changed)
-        self.assertTrue(scheme['options']['dialect_xitu_zhiyou'])
-        self.assertTrue(scheme['options']['dialect_han_zhiyou'])
-        self.assertTrue(scheme['options']['dialect_xitu_qinzheng'])
-        self.assertTrue(scheme['options']['dialect_han_xitu_qinzheng'])
-        self.assertEqual(
-            scheme['options']['dialect_han_xitu_qinzheng_target'], 'o')
-        self.assertEqual(
-            scheme['options']['dialect_han_xitu_qinzheng_coda'], 'n')
+        self.assertNotIn('dialect_xitu_zhiyou', scheme['options'])
+        self.assertTrue(scheme['options']['dialect_xitu_zhiyou_e'])
+        self.assertTrue(scheme['options']['dialect_xitu_zhiyou_u'])
+        self.assertFalse(scheme['options']['dialect_han_zhiyou_e'])
+        self.assertFalse(scheme['options']['dialect_han_zhiyou_u'])
+        self.assertNotIn('dialect_xitu_qinzheng', scheme['options'])
+        self.assertNotIn('dialect_han_xitu_qinzheng', scheme['options'])
         self.assertTrue(scheme['options']['dialect_xitu_zhijue'])
         self.assertTrue(scheme['options']['dialect_han_xitu_zhijue'])
         self.assertEqual(
-            scheme['option_definitions']['dialect_xitu_zhiyou']['group'],
+            scheme['option_definitions']['dialect_xitu_zhiyou_e']['group'],
             'dialect')
         self.assertEqual(
-            scheme['option_definitions']['dialect_han_zhiyou']['group'],
-            'dialect_han')
+            scheme['option_definitions']['dialect_han_zhiyou_e']['group'],
+            'dialect_han_xitu')
 
     def test_zhibu_qianhua_moves_to_late_donghan_group(self):
         key = 'dialect_xitu_donghan_zhibu_qianhua'

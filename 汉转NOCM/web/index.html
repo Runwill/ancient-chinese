@@ -14,7 +14,7 @@
     })();
   </script>
   <link rel="icon" type="image/png" href="app-icon.png?v=0.12.23">
-  <link rel="stylesheet" href="styles.css?v=0.12.23">
+  <link rel="stylesheet" href="styles.css?v=0.12.24">
 </head>
 <body>
   <div id="startup" class="startup pywebview-drag-region">
@@ -71,6 +71,8 @@
       <span class="toolbar-divider" aria-hidden="true"></span>
       <button class="button" id="batch-button">批量</button>
       <button class="button" id="save-button">保存</button>
+      <button class="button" id="import-draft-button">导入文稿</button>
+      <input id="import-draft-input" type="file" accept=".pboc.json,.json,application/json" multiple hidden>
       <span class="toolbar-divider" aria-hidden="true"></span>
       <button class="button" id="backend-log-button">后台</button>
     </section>
@@ -296,6 +298,10 @@
         </section>
       </div>
       <footer>
+        <details id="image-highlight-settings" class="image-highlight-settings">
+          <summary id="image-highlight-settings-toggle" class="button" aria-controls="image-highlight-options">高亮<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m4 10 4-4 4 4"></path></svg></summary>
+          <div id="image-highlight-options" class="image-highlight-options"></div>
+        </details>
         <button type="button" id="copy-image-export" class="button">复制图片</button>
         <button type="button" id="save-image-export" class="button primary">保存 PNG</button>
       </footer>
@@ -307,11 +313,16 @@
       <header>
         <h2>方案编辑器</h2>
         <div class="scheme-header-actions">
+          <div class="scheme-file-actions">
+            <button type="button" id="scheme-more-button" class="button" aria-expanded="false" aria-controls="scheme-file-menu">更多</button>
+            <div id="scheme-file-menu" class="scheme-file-menu">
           <button id="scheme-undo" class="icon-button" title="撤回 (Ctrl+Z)" aria-label="撤回"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg></button>
           <button id="scheme-redo" class="icon-button" title="重做 (Ctrl+Y)" aria-label="重做"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"></path><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"></path></svg></button>
           <button id="import-scheme-button" class="button">导入</button>
           <button id="export-scheme-button" class="button">导出</button>
           <button id="clone-scheme-button" class="button">另存副本</button>
+            </div>
+          </div>
           <span id="scheme-save-status" class="scheme-save-status" role="status" aria-live="polite"></span>
           <button id="save-scheme-button" class="button primary">保存方案</button>
           <button id="close-scheme-button" class="icon-button" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12"></path><path d="M18 6 6 18"></path></svg></button>
@@ -367,8 +378,17 @@
 
   <dialog id="batch-dialog" class="dialog batch-dialog">
     <div class="dialog-layout">
-      <header><h2>批量处理多音字</h2><button id="close-batch" class="icon-button" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12"></path><path d="M18 6 6 18"></path></svg></button></header>
+      <header><h2>批量处理</h2><button id="close-batch" class="icon-button" aria-label="关闭"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12"></path><path d="M18 6 6 18"></path></svg></button></header>
+      <nav id="batch-tabs" class="tabs" aria-label="批量处理方式"><button type="button" data-batch-tab="readings" class="active" aria-pressed="true">多音字</button><button type="button" data-batch-tab="phonetics" aria-pressed="false">替换音标</button></nav>
       <div id="batch-list" class="batch-list"></div>
+      <section id="batch-phonetics" class="batch-phonetics" hidden>
+        <label for="batch-phonetic-input" class="muted">粘贴整篇“字(音标)”文本，按出现位置替换。正文、标点和分行保持不变。</label>
+        <textarea id="batch-phonetic-input" class="text-input" spellcheck="false" placeholder="東(tuŋ˦˨)風(fuŋ˦˨)夜(ja˨˦)…" aria-describedby="batch-phonetic-help"></textarea>
+        <div class="batch-phonetic-actions"><span id="batch-phonetic-help" class="muted">括号内用反斜线、斜线或换行分隔多个候选。</span><button type="button" id="preview-batch-phonetics" class="button">预览</button></div>
+        <p id="batch-phonetic-status" class="batch-phonetic-status" role="status" aria-live="polite"></p>
+        <div id="batch-phonetic-preview" class="batch-phonetic-preview"></div>
+      </section>
+      <footer id="batch-phonetic-footer" hidden><span id="batch-phonetic-count" class="muted"></span><button type="button" id="apply-batch-phonetics" class="button primary" disabled>应用替换</button></footer>
     </div>
   </dialog>
 
@@ -399,6 +419,6 @@
     </div>
   </dialog>
 
-  <script src="app.js?v=0.12.23"></script>
+    <script src="app.js?v=0.12.24"></script>
 </body>
 </html>

@@ -26,10 +26,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
-    companion object { private const val FILE_CHOOSER_REQUEST = 4102 }
+    companion object {
+        private const val FILE_CHOOSER_REQUEST = 4102
+        private const val DRAFT_SAVE_REQUEST = 4103
+    }
 
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingDraftSave: Pair<String, ByteArray>? = null
     private val backendReady = CountDownLatch(1)
     @Volatile private var backendError: String? = null
 
@@ -143,6 +147,27 @@ class MainActivity : Activity() {
 
     @Deprecated("Used for the WebView file chooser on API 24+")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == DRAFT_SAVE_REQUEST) {
+            val pending = pendingDraftSave
+            pendingDraftSave = null
+            if (pending == null) return
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) {
+                resolveDraftSave(pending.first, JSONObject().put("ok", false).put("cancelled", true))
+            } else {
+                Thread {
+                    try {
+                        val output = contentResolver.openOutputStream(uri, "wt")
+                            ?: throw IllegalStateException("无法写入所选位置")
+                        output.use { it.write(pending.second) }
+                        resolveDraftSave(pending.first, JSONObject().put("ok", true))
+                    } catch (error: Throwable) {
+                        resolveDraftSave(pending.first, null, error.message ?: "文稿保存失败")
+                    }
+                }.start()
+            }
+            return
+        }
         if (requestCode == FILE_CHOOSER_REQUEST) {
             val result = if (resultCode == RESULT_OK) {
                 WebChromeClient.FileChooserParams.parseResult(resultCode, data)
@@ -157,11 +182,45 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        pendingDraftSave = null
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
         webView.removeJavascriptInterface("AndroidApi")
         webView.destroy()
         super.onDestroy()
+    }
+
+    private fun resolveDraftSave(requestId: String, value: JSONObject?, error: String? = null) {
+        val response = if (error == null) JSONObject().put("ok", true).put("value", value)
+            else JSONObject().put("ok", false).put("error", error)
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) webView.evaluateJavascript(
+                "window.__resolveAndroidApi(" + JSONObject.quote(requestId) + "," +
+                    JSONObject.quote(response.toString()) + ")", null)
+        }
+    }
+
+    private fun beginDraftSave(requestId: String, argumentsJson: String) {
+        try {
+            if (pendingDraftSave != null) throw IllegalStateException("已有文稿正在保存")
+            if (argumentsJson.length > 16 * 1024 * 1024) throw IllegalArgumentException("文稿文件过大")
+            val args = JSONArray(argumentsJson)
+            val filename = args.getString(0).replace(Regex("[\\\\/:*?\"<>|]"), "_").take(160)
+            val text = args.getString(1)
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            if (bytes.size > 8 * 1024 * 1024 || JSONObject(text).optString("format") != "pboc-draft") {
+                throw IllegalArgumentException("文稿文件格式无效或超过 8 MB")
+            }
+            pendingDraftSave = Pair(requestId, bytes)
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, filename)
+            }, DRAFT_SAVE_REQUEST)
+        } catch (error: Throwable) {
+            if (pendingDraftSave?.first == requestId) pendingDraftSave = null
+            resolveDraftSave(requestId, null, error.message ?: "无法打开保存窗口")
+        }
     }
 
     private inner class AndroidApi(private val activity: Activity) {
@@ -174,6 +233,10 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun invokeAsync(requestId: String, method: String, argumentsJson: String) {
+            if (method == "save_draft_document") {
+                activity.runOnUiThread { beginDraftSave(requestId, argumentsJson) }
+                return
+            }
             Thread {
                 val response = invoke(method, argumentsJson)
                 activity.runOnUiThread {
