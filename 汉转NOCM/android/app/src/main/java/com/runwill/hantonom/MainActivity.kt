@@ -229,6 +229,7 @@ class MainActivity : Activity() {
             "https://github.com/qwert-ly/xtext",
             "https://space.bilibili.com/129368153",
             "https://space.bilibili.com/87432837",
+            "https://b23.tv/NT5725B",
         )
 
         @JavascriptInterface

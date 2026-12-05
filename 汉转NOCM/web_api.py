@@ -2217,6 +2217,7 @@ class WebApi:
             'https://github.com/qwert-ly/xtext',
             'https://space.bilibili.com/129368153',
             'https://space.bilibili.com/87432837',
+            'https://b23.tv/NT5725B',
         }
         if url not in allowed:
             raise ValueError('未知的数据源地址')

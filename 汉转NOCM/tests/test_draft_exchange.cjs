@@ -14,6 +14,7 @@ source=source.replace(/\}\)\(\);\s*$/, `
   window.__exchangeTest={
     setup(){
       let imported=0;
+      api.open_source_url=async url=>{window.__openedExternal=url;return {ok:true};};
       api.get_cell_details=async(line,column)=>({...clone(editor.lines[line][column]),line,column,draft_id:editor.current_draft,options:[],same_char_count:2});
       api.export_draft_file=async(filename,author)=>({ok:true,download:true,filename:'分享文稿.pboc.json',content:JSON.stringify({format:'pboc-draft',version:1,author,document:window.__documentFixture})});
       api.import_draft_file=async text=>{
@@ -26,6 +27,7 @@ source=source.replace(/\}\)\(\);\s*$/, `
       };
     },
     snapshot:()=>clone(state),idle:()=>actionQueue,
+    about:()=>openMaintenance('about'),
     inspect(){inspectorCell={line:0,column:0};renderInspector();},
   };
 })();`);
@@ -114,6 +116,11 @@ const server=http.createServer((req,res)=>{
   await page.locator('.draft-row[data-id="demo.json"] .tree-menu').first().click();
   await page.locator('[data-action="export-file"]').click();
   await page.locator('#prompt-dialog button[value="cancel"]').first().click();
+  await page.evaluate(()=>window.__exchangeTest.about());
+  const tester=page.getByRole('link',{name:'Bilibili-@I_H_S_',exact:true});
+  assert.equal(await tester.getAttribute('href'),'https://b23.tv/NT5725B');
+  await tester.click();
+  assert.equal(await page.evaluate(()=>window.__openedExternal),'https://b23.tv/NT5725B');
   assert.deepEqual(errors,[]);
   console.log('PASS: export menu and signature, actual JSON download, file drop and picker, author escaping, new copies, invalid files, internal drag guard, compact manual actions');
  }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
